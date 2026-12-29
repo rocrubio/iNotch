@@ -1,0 +1,246 @@
+// iNotch UI: the notch overlay window. The Settings window lives in settings.slint.
+
+import { SettingsWindow, PanelRow, SearchHit } from "settings.slint";
+import { Theme } from "theme.slint";
+import { PanelIcons } from "icons.slint";
+import { IconButton } from "controls.slint";
+import { OverviewPanel, ControlCenterPanel, MixerPanel, MusicPanel, Media, Sys, Mixer, MixerApp } from "panels.slint";
+import { NotificationsPanel, TimerPanel, ClosedActivity, Notices, Timers, Activity, NoticeItem, TimerItem, AlarmItem } from "alerts.slint";
+import { NotesPanel, TodosPanel, ClipboardPanel, ShelfPanel, Notes, Todos, Clips, Shelf, Typing, NoteItem, TodoItem, ClipItem, ShelfItem } from "desk.slint";
+
+export { SettingsWindow, PanelRow, SearchHit, Theme, Media, Sys, Mixer, MixerApp, Notices, Timers, Activity, NoticeItem, TimerItem, AlarmItem }
+export { Notes, Todos, Clips, Shelf, Typing, NoteItem, TodoItem, ClipItem, ShelfItem }
+import { WeatherPanel, Weather, HourItem, DayItem, CityItem } from "weather.slint";
+export { Weather, HourItem, DayItem, CityItem }
+import { HardwarePanel, Hardware } from "hardware.slint";
+export { Hardware }
+import { AskPanel, Ask, ChatItem } from "ask.slint";
+export { Ask, ChatItem }
+
+export struct PanelItem {
+    height: length,
+}
+
+// Concave "ear" joining the notch to the top edge of the screen.
+// The notch-coloured area is the square minus a disc centred on its lower outer corner,
+// drawn as a thick rounded border clipped to the square.
+component Ear inherits Rectangle {
+    in property <bool> left;
+    in property <length> r;
+    width: r;
+    height: r;
+    clip: true;
+    Rectangle {
+        property <length> thickness: root.r;
+        x: (root.left ? 0px : root.r) - root.r - self.thickness;
+        y: -self.thickness;
+        width: (root.r + self.thickness) * 2;
+        height: (root.r + self.thickness) * 2;
+        border-radius: root.r + self.thickness;
+        border-width: self.thickness;
+        border-color: Theme.notch;
+    }
+}
+
+export component AppWindow inherits Window {
+    background: transparent;
+    no-frame: true;
+    always-on-top: true;
+    title: "iNotch";
+    default-font-family: Theme.font;
+    width: 720px;
+    height: 480px;
+
+    // 0 = hidden, 1 = closed notch, 2 = open panel
+    in property <int> mode: 0;
+    in property <bool> pinned;
+    in-out property <int> current-panel: 0;
+    in property <[PanelItem]> panels;
+    // Panel ids with a button in the panel row, in order.
+    in property <[int]> tabs;
+
+    callback panel-clicked(int);
+    callback pin-clicked();
+    callback notch-clicked();
+    callback settings-clicked();
+    callback quit-clicked();
+
+    // Closed-notch size follows the live activity (set by Rust).
+    in property <length> closed-width: 196px;
+    in property <length> closed-height: 32px;
+    in property <length> closed-radius: 12px;
+    // Just fits the panel row with all 13 panels (plus pin, Settings, Quit),
+    // and stays this width when panels are hidden. Keep in sync with notch.rs.
+    out property <length> open-width: 504px;
+    out property <length> ear-radius: 10px;
+    property <length> open-height: root.panels.length > 0 ? root.panels[root.current-panel].height : 260px;
+
+    property <length> body-width: root.mode == 2 ? root.open-width : root.closed-width;
+    property <length> body-height: root.mode == 2 ? root.open-height : root.closed-height;
+    property <length> bottom-radius: root.mode == 2 ? 30px : root.closed-radius;
+    property <length> offset-y: root.mode == 0 ? -(root.closed-height + 2px) : 0px;
+
+    // Spring-like morph with a touch of overshoot.
+    animate body-width, body-height, bottom-radius {
+        duration: 460ms;
+        easing: cubic-bezier(0.2, 1.18, 0.32, 1);
+    }
+    animate offset-y { duration: 240ms; easing: cubic-bezier(0.25, 0.9, 0.3, 1); }
+
+    Ear {
+        left: true;
+        r: root.ear-radius;
+        x: body.x - self.r;
+        y: root.offset-y;
+    }
+    Ear {
+        left: false;
+        r: root.ear-radius;
+        x: body.x + body.width;
+        y: root.offset-y;
+    }
+
+    body := Rectangle {
+        x: (root.width - root.body-width) / 2;
+        y: root.offset-y;
+        width: root.body-width;
+        height: root.body-height;
+        background: Theme.notch;
+        border-bottom-left-radius: root.bottom-radius;
+        border-bottom-right-radius: root.bottom-radius;
+        clip: true;
+
+        TouchArea {
+            enabled: root.mode != 2;
+            clicked => { root.notch-clicked(); }
+        }
+
+        // Live activity of the closed notch, centred and kept at its final size.
+        live := ClosedActivity {
+            x: (parent.width - root.closed-width) / 2;
+            y: 0;
+            width: root.closed-width;
+            height: root.closed-height;
+            opacity: 0;
+            visible: self.opacity > 0.01;
+        }
+
+        // Content keeps its open size and stays centred, so it never reflows while morphing.
+        content := Rectangle {
+            x: (parent.width - root.open-width) / 2;
+            y: 0;
+            width: root.open-width;
+            height: root.open-height;
+            opacity: 0;
+            visible: self.opacity > 0.01;
+
+            VerticalLayout {
+                // Panel row, flush with the top edge of the screen.
+                HorizontalLayout {
+                    // Panels packed on the left; pin, Settings and Quit on the right.
+                    height: 40px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 6px;
+                    spacing: 0px;
+                    for id in root.tabs: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 29px;
+                            height: 28px;
+                            IconButton {
+                                width: 27px;
+                                height: 26px;
+                                border-radius: 8px;
+                                size: 13px;
+                                icon: PanelIcons.paths[id];
+                                active: id == root.current-panel;
+                                tint: Theme.panel-colors[id];
+                                tinted-idle: true;
+                                clicked => { root.panel-clicked(id); }
+                            }
+                            // Unread badge on Notifications.
+                            if id == 4 && Notices.unread > 0: Rectangle {
+                                x: 19px;
+                                y: 4px;
+                                width: 6px;
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.red;
+                            }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; min-width: 8px; }
+                    for b[i] in [
+                        { icon: root.pinned ? PanelIcons.pinned : PanelIcons.pin, tint: Theme.orange, active: root.pinned },
+                        { icon: PanelIcons.settings, tint: Theme.label, active: false },
+                        { icon: PanelIcons.power, tint: Theme.red, active: false },
+                    ]: VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            width: 27px;
+                            height: 26px;
+                            border-radius: 8px;
+                            size: 12px;
+                            icon: b.icon;
+                            active: b.active;
+                            tint: b.tint;
+                            clicked => {
+                                if i == 0 { root.pin-clicked(); }
+                                else if i == 1 { root.settings-clicked(); }
+                                else { root.quit-clicked(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; }  // spacing kept where the tab bar line was
+                Rectangle {
+                    vertical-stretch: 1;
+                    if root.current-panel == 0: OverviewPanel {
+                        up-next-title: Timers.up-next-title;
+                        up-next-detail: Timers.up-next-detail;
+                        open-music => { root.panel-clicked(3); }
+                        open-timers => { root.panel-clicked(9); }
+                        open-weather => { root.panel-clicked(11); }
+                    }
+                    if root.current-panel == 1: ControlCenterPanel {
+                        open-mixer => { root.panel-clicked(2); }
+                        open-music => { root.panel-clicked(3); }
+                    }
+                    if root.current-panel == 2: MixerPanel { }
+                    if root.current-panel == 3: MusicPanel { }
+                    if root.current-panel == 4: NotificationsPanel { }
+                    if root.current-panel == 5: NotesPanel { }
+                    if root.current-panel == 6: TodosPanel { }
+                    if root.current-panel == 7: ClipboardPanel { }
+                    if root.current-panel == 8: ShelfPanel { }
+                    if root.current-panel == 9: TimerPanel { }
+                    if root.current-panel == 10: AskPanel { }
+                    if root.current-panel == 11: WeatherPanel { }
+                    if root.current-panel == 12: HardwarePanel { }
+                }
+            }
+        }
+    }
+
+    states [
+        closed when root.mode == 1: {
+            live.opacity: 1;
+            in {
+                animate live.opacity { delay: 160ms; duration: 220ms; easing: ease-out; }
+            }
+            out {
+                animate live.opacity { duration: 80ms; easing: ease-in; }
+            }
+        }
+        open when root.mode == 2: {
+            content.opacity: 1;
+            in {
+                animate content.opacity { delay: 110ms; duration: 220ms; easing: ease-out; }
+            }
+            out {
+                animate content.opacity { duration: 90ms; easing: ease-in; }
+            }
+        }
+    ]
+}

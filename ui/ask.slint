@@ -1,0 +1,289 @@
+// M4: Ask (Matthew). Chat with the AI provider picked in Settings, streamed.
+
+import { Theme, Glyph } from "theme.slint";
+import { Icon, IconButton, PillButton, ScrollClip } from "controls.slint";
+import { Typing } from "desk.slint";
+
+export struct ChatItem {
+    mine: bool,
+    text: string,
+    // Waiting for the first words of the reply.
+    pending: bool,
+    failed: bool,
+    // "14:05", "Yesterday" or "7 Dec"; empty for old chats.
+    time: string,
+}
+
+// Filled by Rust.
+export global Ask {
+    in property <bool> has-key;
+    in property <[ChatItem]> messages;
+    in property <bool> streaming;
+    // Provider name ("OpenRouter", "ChatGPT", …) and the model in use.
+    in property <string> provider;
+    in property <string> model;
+    callback send(string);
+    callback stop();
+    callback new-chat();
+    callback copy(int);
+    callback open-settings();
+}
+
+component Avatar inherits Rectangle {
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    background: Theme.single ? Theme.label : @linear-gradient(135deg, #6D7CFF 0%, #DB34F2 100%);
+    Text {
+        text: "M";
+        font-family: Theme.display-font;
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.single ? Theme.on-label : #ffffff;
+    }
+}
+
+// A message, as in WhatsApp: a bubble with a tail at its top corner and the
+// time tucked into its bottom right. Yours on the right in the accent's
+// shade, Matthew's on the left on the card colour.
+component Bubble inherits Rectangle {
+    in property <ChatItem> item;
+    in property <length> max-bubble;
+    callback copy();
+    property <color> tint: Theme.single ? Theme.label : Theme.indigo;
+    property <color> fill: root.item.mine
+        ? (Theme.light ? root.tint.mix(#FFFFFF, 0.26) : root.tint.mix(#1C1C1E, 0.42))
+        : (root.item.failed ? Theme.red.with-alpha(0.18) : Theme.card);
+    property <color> ink: root.item.mine && !Theme.light ? #ffffff : Theme.label;
+    min-height: row.preferred-height;
+
+    // Hover anywhere on the row (the copy button included) shows the copy button.
+    hover := TouchArea {
+    row := HorizontalLayout {
+        alignment: root.item.mine ? end : start;
+        spacing: 4px;
+        if root.item.mine && root.item.text != "": VerticalLayout {
+            alignment: end;
+            IconButton {
+                width: 26px;
+                height: 24px;
+                glyph: Glyph.copy;
+                size: 12px;
+                opacity: hover.has-hover ? 1 : 0;
+                clicked => { root.copy(); }
+            }
+        }
+        body := Rectangle {
+            max-width: root.max-bubble;
+            background: root.fill;
+            border-radius: 10px;
+            border-top-left-radius: root.item.mine ? 10px : 0px;
+            border-top-right-radius: root.item.mine ? 0px : 10px;
+            // The tail.
+            Path {
+                x: root.item.mine ? parent.width : -8px;
+                y: 0;
+                width: 8px;
+                height: 10px;
+                viewbox-width: 8;
+                viewbox-height: 10;
+                commands: root.item.mine ? "M0 0 L8 0 L0 10 Z" : "M8 0 L0 0 L8 10 Z";
+                fill: root.fill;
+            }
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 6px;
+                padding-bottom: 4px;
+                spacing: 0px;
+                Text {
+                    text: root.item.pending ? "typing…" : root.item.text;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    font-italic: root.item.pending;
+                    color: root.item.pending ? Theme.label3 : (root.item.failed ? Theme.label2 : root.ink);
+                }
+                if root.item.time != "" && !root.item.pending: HorizontalLayout {
+                    alignment: end;
+                    padding-left: 24px;
+                    Text { text: root.item.time; font-size: 10px; color: root.ink.with-alpha(0.55); }
+                }
+            }
+        }
+        if !root.item.mine && !root.item.pending && !root.item.failed: VerticalLayout {
+            alignment: end;
+            IconButton {
+                width: 26px;
+                height: 24px;
+                glyph: Glyph.copy;
+                size: 12px;
+                opacity: hover.has-hover ? 1 : 0;
+                clicked => { root.copy(); }
+            }
+        }
+    }
+    }
+}
+
+export component AskPanel inherits Rectangle {
+    VerticalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 8px;
+        padding-bottom: 14px;
+        spacing: 8px;
+
+        // Header: Matthew, the model (opens Settings), new chat.
+        HorizontalLayout {
+            height: 34px;
+            spacing: 10px;
+            VerticalLayout { alignment: center; Avatar { } }
+            // Name, and "typing…" or the model underneath (opens Settings).
+            Rectangle {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0px;
+                    Text { text: "Matthew"; font-size: 14px; font-weight: 600; color: Theme.label; }
+                    Text {
+                        text: Ask.streaming ? "typing…" : (Ask.model != "" ? Ask.model : Ask.provider);
+                        font-size: 11px;
+                        color: Ask.streaming ? (Theme.single ? Theme.label : Theme.green) : (model-touch.has-hover ? Theme.label2 : Theme.label3);
+                        overflow: elide;
+                    }
+                }
+                model-touch := TouchArea { clicked => { Ask.open-settings(); } }
+            }
+            IconButton {
+                glyph: "\u{E70F}";
+                tint: Theme.indigo;
+                opacity: Ask.messages.length > 0 ? 1 : 0.4;
+                clicked => { Ask.new-chat(); }
+            }
+        }
+
+        // Conversation.
+        Rectangle {
+            vertical-stretch: 1;
+
+            if !Ask.has-key: VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                HorizontalLayout { alignment: center; Avatar { width: 44px; height: 44px; border-radius: 22px; } }
+                Text { text: "Connect " + Ask.provider; font-family: Theme.display-font; font-size: 17px; font-weight: 600; color: Theme.label; horizontal-alignment: center; }
+                Text { text: "Add your " + Ask.provider + " API key in Settings to chat with Matthew."; font-size: 12px; color: Theme.label3; horizontal-alignment: center; }
+                HorizontalLayout {
+                    alignment: center;
+                    padding-top: 4px;
+                    PillButton { text: "Add API Key"; filled: true; tint: Theme.indigo; clicked => { Ask.open-settings(); } }
+                }
+            }
+
+            if Ask.has-key && Ask.messages.length == 0: VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                HorizontalLayout { alignment: center; Avatar { width: 44px; height: 44px; border-radius: 22px; } }
+                Text { text: "Hi, I'm Matthew"; font-family: Theme.display-font; font-size: 17px; font-weight: 600; color: Theme.label; horizontal-alignment: center; }
+                Text { text: "Ask me anything."; font-size: 12px; color: Theme.label3; horizontal-alignment: center; }
+            }
+
+            if Ask.has-key && Ask.messages.length > 0: ScrollClip {
+                vertical-stretch: 1;
+                list := Flickable {
+                    content-height: column.preferred-height;
+                    // Stay at the newest message while the reply grows.
+                    changed content-height => {
+                        self.content-y = min(0px, self.height - self.content-height);
+                    }
+                    column := VerticalLayout {
+                        width: list.width;
+                        spacing: 6px;
+                        // Room for the tails.
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-bottom: 2px;
+                        for m[i] in Ask.messages: Bubble {
+                            item: m;
+                            max-bubble: list.width * 0.75;
+                            copy => { Ask.copy(i); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Input.
+        HorizontalLayout {
+            height: 36px;
+            spacing: 8px;
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 18px;
+                background: Theme.card;
+                border-width: input.has-focus ? 1px : 0px;
+                border-color: Theme.indigo.with-alpha(0.6);
+                if input.text == "": Text {
+                    x: 14px;
+                    height: parent.height;
+                    text: Ask.has-key ? "Message Matthew" : "Add an API key in Settings first";
+                    font-size: 13px;
+                    color: Theme.label3;
+                    vertical-alignment: center;
+                }
+                input := TextInput {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    height: parent.height;
+                    font-size: 13px;
+                    color: Theme.label;
+                    vertical-alignment: center;
+                    single-line: true;
+                    enabled: Ask.has-key;
+                    selection-background-color: Theme.indigo.with-alpha(0.4);
+                    changed has-focus => {
+                        if self.has-focus {
+                            Typing.focused();
+                        }
+                    }
+                    accepted => {
+                        if !Ask.streaming && self.text != "" {
+                            Ask.send(self.text);
+                            self.text = "";
+                        }
+                    }
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            Typing.escape();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+            // Send, or stop while a reply streams in.
+            Rectangle {
+                width: 36px;
+                border-radius: 18px;
+                property <bool> can-send: Ask.has-key && input.text != "";
+                background: Ask.streaming
+                    ? Theme.fill-strong
+                    : (self.can-send ? (Theme.single ? Theme.label : Theme.indigo) : Theme.fill);
+                Icon {
+                    text: Ask.streaming ? "\u{E71A}" : "\u{E74A}";
+                    font-size: Ask.streaming ? 11px : 14px;
+                    color: Ask.streaming ? Theme.label : (parent.can-send ? (Theme.single ? Theme.on-label : #ffffff) : Theme.label3);
+                }
+                TouchArea {
+                    clicked => {
+                        if Ask.streaming {
+                            Ask.stop();
+                        } else if parent.can-send {
+                            Ask.send(input.text);
+                            input.text = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

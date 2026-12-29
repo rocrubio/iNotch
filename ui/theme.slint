@@ -1,0 +1,127 @@
+// Apple design tokens for the notch.
+// Dark notch: black body, Apple HIG system colours ("Default (dark)", iOS 26 palette)
+// and semantic dark-mode labels and fills. Light notch: a warm beige-gray body,
+// the "Default (light)" palette and light-mode labels.
+//
+// Settings › Appearance:
+// * `light`: the light notch.
+// * `mono` ("Black & White"): every colour becomes the ink (white, or black on
+//   the light notch), weather included. The accent is not used.
+// * `accent`, in Colour mode: -1 is Multicolour, Apple's system palette.
+//   0–9 draw all text, glyphs and controls in tones of one colour (0 is white,
+//   black on the light notch); the weather keeps its own colours.
+
+// The accent choices, shared with the Settings window.
+export global Accents {
+    out property <[string]> names: ["White", "Blue", "Teal", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Indigo"];
+    // Readable on black: lighter tints of the system colours.
+    out property <[color]> on-dark: [#ffffff, #64B5FF, #5CE1EB, #6EE38E, #FFDF5E, #FFB062, #FF7B7D, #FF86B0, #E08CF5, #A6AEFF];
+    // Readable on beige: Apple's higher-contrast shades.
+    out property <[color]> on-light: [#1C1C1E, #0062CC, #007C85, #1F8A3B, #946A00, #C25700, #D1121B, #C8105A, #A32CC0, #4B45D6];
+}
+
+export global Theme {
+    in-out property <bool> mono: false;
+    in-out property <bool> light: false;
+    in-out property <int> accent: 0;
+
+    // Colour mode with an accent: everything but the weather in its tones.
+    out property <bool> tinted: !root.mono && root.accent >= 0 && root.accent < 10;
+    // One ink for everything (Black & White, or an accent).
+    out property <bool> single: root.mono || root.tinted;
+    // A coloured accent (not white): softer tones and washed cards.
+    property <bool> hued: root.tinted && root.accent > 0;
+    // Only Black & White turns the weather monochrome.
+    out property <bool> weather-mono: root.mono;
+
+    // The neutral ink and the notch body. Weather always uses the ink.
+    out property <color> ink: root.light ? #1C1C1E : #ffffff;
+    out property <color> ink2: root.light ? #3C3C4399 : #EBEBF599;   // secondary label, 60 %
+    out property <color> ink3: root.light ? #3C3C4373 : #EBEBF54D;   // tertiary label, 30 % (45 % on beige)
+    out property <color> notch: root.light ? #E3DFD7 : #000000;
+    // The one colour when `single`: the ink or the accent.
+    out property <color> mono-ink: !root.tinted ? root.ink
+        : root.light ? Accents.on-light[root.accent] : Accents.on-dark[root.accent];
+
+    out property <color> red: root.single ? root.mono-ink : root.light ? #FF383C : #FF4245;
+    out property <color> orange: root.single ? root.mono-ink : root.light ? #FF8D28 : #FF9230;
+    out property <color> yellow: root.single ? root.mono-ink : root.light ? #E5AE00 : #FFD600;
+    out property <color> green: root.single ? root.mono-ink : root.light ? #34C759 : #30D158;
+    out property <color> mint: root.single ? root.mono-ink : root.light ? #00C8B3 : #00DAC3;
+    out property <color> teal: root.single ? root.mono-ink : root.light ? #00B5C2 : #00D2E0;
+    out property <color> cyan: root.single ? root.mono-ink : root.light ? #00A9D6 : #3CD3FE;
+    out property <color> blue: root.single ? root.mono-ink : root.light ? #0088FF : #0091FF;
+    out property <color> indigo: root.single ? root.mono-ink : root.light ? #6155F5 : #6D7CFF;
+    out property <color> purple: root.single ? root.mono-ink : root.light ? #CB30E0 : #DB34F2;
+    out property <color> pink: root.single ? root.mono-ink : root.light ? #FF2D55 : #FF375F;
+    out property <color> brown: root.single ? root.mono-ink : root.light ? #AC7F5E : #B78A66;
+
+    // Text: the ink, or tones of the accent in Black & White.
+    out property <color> label: root.mono-ink;
+    out property <color> label2: root.hued ? root.mono-ink.mix(root.notch, root.light ? 0.75 : 0.66) : root.ink2;
+    out property <color> label3: root.hued ? root.mono-ink.mix(root.notch, root.light ? 0.6 : 0.5) : root.ink3;
+    // For the Control Center and the Mixer: on the light notch their secondary
+    // text is darker (4.5:1 on a card or more) and the slider tracks too.
+    out property <color> label2-strong: !root.light ? root.label2 : root.hued ? root.mono-ink.mix(#000000, 0.7) : #3C3C43C4;
+    out property <color> label3-strong: root.light ? root.label2-strong : root.label3;
+    // Foreground on a label-coloured fill (sliders, play button).
+    out property <color> on-label: root.light ? #ffffff : #1C1C1E;
+
+    // Surfaces on the notch
+    out property <color> card: root.hued ? (root.light ? #F1EEE8 : #1C1C1E).mix(root.mono-ink, 0.92) : root.light ? #F1EEE8 : #1C1C1E;       // systemGray6 (dark)
+    out property <color> card-hover: root.hued ? (root.light ? #F8F6F2 : #242426).mix(root.mono-ink, 0.9) : root.light ? #F8F6F2 : #242426;
+    out property <color> fill: root.light ? #7474702E : #7676803D;   // tertiary fill
+    out property <color> fill-strong: root.light ? #74747052 : #78788066; // a stronger fill for controls
+    out property <color> separator: root.light ? #3C3C4329 : #54545866;
+
+    // On-accent foreground: white on a colour, the notch colour on the ink.
+    out property <color> on-accent: root.single ? root.on-label : #ffffff;
+
+    // One accent per panel, in panel order.
+    out property <[color]> panel-colors: root.single
+        ? [root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink, root.mono-ink]
+        : root.light
+        ? [#0088FF, #8E8E93, #CB30E0, #FF2D55, #FF383C, #E5AE00, #34C759, #00B5C2, #AC7F5E, #FF8D28, #6155F5, #00A9D6, #00C8B3]
+        : [#0091FF, #8E8E93, #DB34F2, #FF375F, #FF4245, #FFD600, #30D158, #00D2E0, #B78A66, #FF9230, #6D7CFF, #3CD3FE, #00DAC3];
+
+    // Album tints are dark: on the light notch, a pale wash of them.
+    public pure function tinted-by(c: color) -> color {
+        if root.light { return c.mix(#F4F1EB, 0.3); }
+        return c;
+    }
+
+    // Set at startup: Windows 10 has the predecessor, Segoe MDL2 Assets.
+    in property <string> icons: "Segoe Fluent Icons";
+    out property <string> font: "Segoe UI Variable Text";
+    out property <string> display-font: "Segoe UI Variable Display";
+}
+
+// Segoe Fluent Icons (and MDL2 Assets) code points used across the UI.
+export global Glyph {
+    out property <string> music: "\u{E8D6}";
+    out property <string> bell: "\u{EA8F}";
+    out property <string> note: "\u{E70B}";
+    out property <string> checklist: "\u{E9D5}";
+    out property <string> clipboard: "\u{E77F}";
+    out property <string> folder: "\u{E8B7}";
+    out property <string> document: "\u{E8A5}";
+    out property <string> timer: "\u{E916}";
+    out property <string> cloud: "\u{E753}";
+    out property <string> pin: "\u{E718}";
+    out property <string> pinned: "\u{E841}";
+    out property <string> play: "\u{E768}";
+    out property <string> pause: "\u{E769}";
+    out property <string> previous: "\u{E892}";
+    out property <string> next: "\u{E893}";
+    out property <string> add: "\u{E710}";
+    out property <string> minus: "\u{E738}";
+    out property <string> close: "\u{E711}";
+    out property <string> delete: "\u{E74D}";
+    out property <string> repeat: "\u{E8EE}";
+    // MDL2 Assets has no E917: its plain clock stands in.
+    out property <string> alarm: Theme.icons == "Segoe Fluent Icons" ? "\u{E917}" : "\u{E823}";
+    out property <string> bolt: "\u{E945}";
+    out property <string> check: "\u{E73E}";
+    out property <string> copy: "\u{E8C8}";
+    out property <string> page: "\u{E8A5}";
+}

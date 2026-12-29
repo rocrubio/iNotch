@@ -1,0 +1,9 @@
+/target/
+/dist/
+# Installers built elsewhere and copied to the root
+/iNotch-Setup-*.exe
+*.pdb
+.env
+.vs/
+.vscode/
+.idea/

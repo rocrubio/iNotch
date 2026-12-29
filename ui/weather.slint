@@ -1,0 +1,269 @@
+// M4: Weather panel (Apple Weather style) and its Overview tile.
+
+import { Theme, Glyph } from "theme.slint";
+import { Icon, PillButton } from "controls.slint";
+
+export struct HourItem {
+    label: string,
+    glyph: string,
+    tint: int,
+    temp: string,
+}
+
+export struct DayItem {
+    label: string,
+    glyph: string,
+    tint: int,
+    low: string,
+    high: string,
+    from: float,   // position of the low on the week's scale (0–1)
+    to: float,     // position of the high
+    rain: string,  // "40%" when rain is likely, else empty
+}
+
+export struct CityItem {
+    name: string,
+    detail: string,
+}
+
+// Filled by Rust.
+export global Weather {
+    in property <bool> has-city;
+    in property <bool> has-data;
+    in property <bool> loading;
+    in property <string> city;
+    in property <string> temp;
+    in property <string> condition;
+    in property <string> glyph;
+    in property <string> high-low;
+    in property <string> details;
+    in property <string> updated;
+    // 0 clear, 1 partly cloudy, 2 cloudy, 3 rain, 4 snow, 5 storm, 6 fog
+    in property <int> sky;
+    in property <bool> is-day: true;
+    in property <[HourItem]> hours;
+    in property <[DayItem]> days;
+    callback refresh();
+    callback open-settings();
+
+    // Text on the sky gradient: white, or black on the light Black & White sky.
+    // The weather's own cyan, kept when an accent tints the rest.
+    out property <color> cyan: Theme.weather-mono ? Theme.ink : Theme.light ? #00A9D6 : #3CD3FE;
+    out property <color> sky-ink: Theme.weather-mono && Theme.light ? #1C1C1E : #ffffff;
+
+    // Monochrome weather symbols.
+    out property <string> symbols: "Segoe UI Symbol";
+
+    public pure function tint(kind: int) -> color {
+        if Theme.weather-mono { return Theme.ink; }
+        if kind == 1 { return Theme.light ? #F2A900 : #FFD60A; }
+        if kind == 2 { return Theme.light ? #1E9BE0 : #64D2FF; }
+        if kind == 3 { return Theme.light ? #6E6E73 : #E5E5EA; }
+        return Theme.ink;
+    }
+
+    // Sky gradient behind the current conditions, by condition and day/night.
+    public pure function sky-brush(sky: int, day: bool) -> brush {
+        if Theme.weather-mono && Theme.light { return @linear-gradient(180deg, #FBFAF7 0%, #EDEAE3 100%); }
+        if Theme.weather-mono { return @linear-gradient(180deg, #2C2C2E 0%, #1C1C1E 100%); }
+        if day {
+            if sky == 0 { return @linear-gradient(180deg, #2D7FD3 0%, #5AA8E8 100%); }
+            if sky == 1 { return @linear-gradient(180deg, #3F78B5 0%, #7AA3C8 100%); }
+            if sky == 2 { return @linear-gradient(180deg, #4E5D6E 0%, #75838F 100%); }
+            if sky == 3 { return @linear-gradient(180deg, #3C4A5C 0%, #5E6E82 100%); }
+            if sky == 4 { return @linear-gradient(180deg, #627389 0%, #8C9BAD 100%); }
+            if sky == 5 { return @linear-gradient(180deg, #2A2D3A 0%, #4A4E60 100%); }
+            return @linear-gradient(180deg, #59626B 0%, #7C858E 100%);
+        }
+        if sky == 0 { return @linear-gradient(180deg, #0A1630 0%, #1E2F55 100%); }
+        if sky == 1 { return @linear-gradient(180deg, #121D35 0%, #2D3B58 100%); }
+        if sky == 2 { return @linear-gradient(180deg, #1D232C 0%, #3A424E 100%); }
+        if sky == 3 { return @linear-gradient(180deg, #151B26 0%, #2E3746 100%); }
+        if sky == 4 { return @linear-gradient(180deg, #2C3442 0%, #4D5868 100%); }
+        if sky == 5 { return @linear-gradient(180deg, #111219 0%, #2B2C38 100%); }
+        return @linear-gradient(180deg, #23272C 0%, #3E4349 100%);
+    }
+}
+
+component Symbol inherits Text {
+    font-family: Weather.symbols;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+component WeatherCard inherits Rectangle {
+    border-radius: 18px;
+    background: Theme.light ? #FFFFFF8C : #ffffff14;
+    @children
+}
+
+export component WeatherPanel inherits Rectangle {
+    // Width of an hour column: six fit the hours card (panel padding 36,
+    // conditions card 176, spacing 10, row padding 12).
+    property <length> hour-width: max(40px, (root.width - 234px) / 6);
+    if !Weather.has-city: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 52px;
+                height: 52px;
+                border-radius: 14px;
+                background: Weather.cyan.with-alpha(0.16);
+                Icon { text: Glyph.cloud; font-size: 24px; color: Weather.cyan; }
+            }
+        }
+        Text { text: "Pick your city"; font-family: Theme.display-font; font-size: 17px; font-weight: 600; color: Theme.ink; horizontal-alignment: center; }
+        Text { text: "Choose a city in Settings to see its weather here."; font-size: 12px; color: Theme.ink3; horizontal-alignment: center; }
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 4px;
+            PillButton { text: "Choose City"; filled: true; tint: Weather.cyan; on-fill: Theme.weather-mono ? Theme.on-accent : #00202A; clicked => { Weather.open-settings(); } }
+        }
+    }
+
+    if Weather.has-city && !Weather.has-data: VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        Text {
+            text: Weather.loading ? "Loading weather for " + Weather.city + "…" : "Weather is unavailable right now.";
+            font-size: 13px;
+            color: Theme.ink2;
+            horizontal-alignment: center;
+        }
+        if !Weather.loading: HorizontalLayout {
+            alignment: center;
+            PillButton { text: "Try Again"; clicked => { Weather.refresh(); } }
+        }
+    }
+
+    if Weather.has-data: HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 10px;
+        padding-bottom: 16px;
+        spacing: 10px;
+
+        // Current conditions on the sky gradient.
+        Rectangle {
+            width: 176px;
+            border-radius: 18px;
+            background: Weather.sky-brush(Weather.sky, Weather.is-day);
+            clip: true;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 0px;
+                Text { text: Weather.city; font-size: 15px; font-weight: 600; color: Weather.sky-ink; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Text {
+                        text: Weather.temp;
+                        font-family: Theme.display-font;
+                        font-size: 50px;
+                        font-weight: 300;
+                        color: Weather.sky-ink;
+                    }
+                    Symbol {
+                        text: Weather.glyph;
+                        font-size: 24px;
+                        color: Weather.sky-ink.with-alpha(0.9);
+                    }
+                }
+                Text { text: Weather.condition; font-size: 13px; font-weight: 600; color: Weather.sky-ink; overflow: elide; }
+                Text { text: Weather.high-low; font-size: 12px; color: Weather.sky-ink.with-alpha(0.8); }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: Weather.loading ? "Updating…" : Weather.updated;
+                        font-size: 10px;
+                        color: Weather.sky-ink.with-alpha(0.6);
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                }
+            }
+            TouchArea { clicked => { Weather.refresh(); } }
+        }
+
+        VerticalLayout {
+            spacing: 8px;
+            horizontal-stretch: 1;
+
+            // Next hours
+            WeatherCard {
+                height: 104px;
+                VerticalLayout {
+                    padding-top: 9px;
+                    padding-bottom: 8px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text { text: Weather.details; font-size: 11px; color: Theme.ink2; overflow: elide; }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Rectangle { height: 1px; background: Theme.separator; }
+                    }
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-width: hour-row.preferred-width;
+                        hour-row := HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            // Six whole columns fit; the rest scroll in.
+                            for h in Weather.hours: VerticalLayout {
+                                width: root.hour-width;
+                                alignment: center;
+                                spacing: 3px;
+                                Text { text: h.label; font-size: 11px; font-weight: h.label == "Now" ? 600 : 400; color: Theme.ink2; horizontal-alignment: center; }
+                                Symbol { text: h.glyph; font-size: 16px; color: Weather.tint(h.tint); height: 20px; }
+                                Text { text: h.temp; font-size: 13px; font-weight: 600; color: Theme.ink; horizontal-alignment: center; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 7 days
+            WeatherCard {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    for d in Weather.days: HorizontalLayout {
+                        height: 21px;
+                        spacing: 6px;
+                        Text { width: 42px; text: d.label; font-size: 12px; font-weight: 600; color: Theme.ink; vertical-alignment: center; }
+                        Symbol { width: 20px; text: d.glyph; font-size: 13px; color: Weather.tint(d.tint); }
+                        Text { width: 30px; text: d.rain; font-size: 10px; font-weight: 600; color: Theme.weather-mono ? Theme.ink2 : Theme.light ? #1E9BE0 : #64D2FF; vertical-alignment: center; }
+                        Text { width: 30px; text: d.low; font-size: 12px; color: Theme.ink3; horizontal-alignment: right; vertical-alignment: center; }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            Rectangle {
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Theme.fill;
+                                Rectangle {
+                                    x: parent.width * d.from;
+                                    width: max(parent.height, parent.width * (d.to - d.from));
+                                    height: parent.height;
+                                    border-radius: 2px;
+                                    background: Theme.weather-mono ? Theme.ink : @linear-gradient(90deg, #64D2FF 0%, #FFD60A 100%);
+                                }
+                            }
+                        }
+                        Text { width: 30px; text: d.high; font-size: 12px; font-weight: 600; color: Theme.ink; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

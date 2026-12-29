@@ -1,0 +1,244 @@
+// Reusable notch controls, styled after iOS/macOS Control Center.
+
+import { Theme } from "theme.slint";
+
+export component Icon inherits Text {
+    font-family: Theme.icons;
+    font-size: 15px;
+    color: Theme.label;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+// Small square-ish icon button (panel row, toolbars).
+export component IconButton inherits Rectangle {
+    in property <string> glyph;
+    /// A vector icon (SVG path commands in a 20×20 box), drawn instead of the glyph.
+    in property <string> icon;
+    in property <bool> active;
+    in property <color> tint: Theme.label;
+    in property <length> size: 15px;
+    /// Show the tint even when inactive (dimmed), as in the panel row.
+    in property <bool> tinted-idle;
+    callback clicked();
+    width: 33px;
+    height: 30px;
+    border-radius: 9px;
+    background: root.active ? root.tint.with-alpha(0.2) : (touch.has-hover ? Theme.fill : transparent);
+    animate background { duration: 160ms; easing: ease-out; }
+    property <color> ink: root.active ? root.tint
+        : root.tinted-idle ? (touch.has-hover ? root.tint : root.tint.with-alpha(Theme.light ? 0.8 : 0.62))
+        : (touch.has-hover ? Theme.label : Theme.label2);
+    animate ink { duration: 160ms; }
+    if root.icon == "": Icon {
+        text: root.glyph;
+        font-size: root.size;
+        color: root.ink;
+    }
+    if root.icon != "": Path {
+        width: root.size * 1.2;
+        height: root.size * 1.2;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: root.icon;
+        fill: root.ink;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Rounded card on the notch.
+export component Card inherits Rectangle {
+    border-radius: 18px;
+    background: Theme.card;
+}
+
+// Thin seek bar for media progress.
+export component ProgressBar inherits Rectangle {
+    in property <float> value;
+    in property <color> fill-color: Theme.label;
+    callback seek(float);
+    height: 14px;
+    property <float> shown: clamp(root.value, 0, 1);
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        height: touch.has-hover ? 7px : 5px;
+        border-radius: self.height / 2;
+        background: Theme.label.with-alpha(0.2);
+        clip: true;
+        animate height { duration: 120ms; }
+        Rectangle {
+            x: 0;
+            width: parent.width * root.shown;
+            height: parent.height;
+            background: root.fill-color;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.seek(clamp(self.mouse-x / root.width, 0, 1)); }
+    }
+}
+
+// iOS-style switch. `checked` comes from the model; `toggled` asks to flip it.
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <color> accent: Theme.green;
+    callback toggled();
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.checked ? root.accent : Theme.fill-strong;
+    animate background { duration: 160ms; easing: ease-out; }
+    Rectangle {
+        y: 2px;
+        x: root.checked ? root.width - self.width - 2px : 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: #ffffff;
+        animate x { duration: 200ms; easing: cubic-bezier(0.3, 1.25, 0.4, 1); }
+    }
+    TouchArea { clicked => { root.toggled(); } }
+}
+
+// Rounded text button: filled with the tint, or a quiet gray fill.
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <string> glyph;
+    in property <color> tint: Theme.label;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    /// Text on a filled button (dark on light tints such as yellow).
+    in property <color> on-fill: Theme.on-accent;
+    callback clicked();
+    height: 28px;
+    min-width: row.preferred-width + 24px;
+    border-radius: self.height / 2;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.filled
+        ? (touch.has-hover ? root.tint.brighter(0.15) : root.tint)
+        : (touch.has-hover ? Theme.fill-strong : Theme.fill);
+    animate background { duration: 140ms; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        if root.glyph != "": Icon {
+            text: root.glyph;
+            font-size: 12px;
+            color: root.filled ? root.on-fill : root.tint;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            color: root.filled ? root.on-fill : root.tint;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Clips a scrolling list so its bottom corners are rounded, concentric with
+// the open notch's (radius 30 minus the panels' 16 px bottom padding).
+export component ScrollClip inherits Rectangle {
+    clip: true;
+    border-bottom-left-radius: 14px;
+    border-bottom-right-radius: 14px;
+    @children
+}
+
+// Thick capsule slider, as in macOS Control Center: the fill ends in a round
+// knob and holds the icon at its start (a tap on it mutes). Dragging is
+// relative; a tap elsewhere sets the level there.
+export component HSlider inherits Rectangle {
+    in property <float> value;
+    in property <bool> muted;
+    in property <string> icon;
+    in property <string> muted-icon;
+    in property <bool> enabled: true;
+    callback changed(float);
+    callback mute-clicked();
+
+    property <bool> dragging: false;
+    property <bool> moved-far: false;
+    property <length> press-x;
+    property <float> press-value;
+    property <float> drag-value: 0;
+    property <float> shown: root.muted && !root.dragging ? 0 : clamp(root.dragging ? root.drag-value : root.value, 0, 1);
+    // How far the knob can move.
+    property <length> travel: max(1px, root.width - root.height);
+
+    height: 24px;
+    border-radius: self.height / 2;
+    background: !root.enabled ? Theme.fill.with-alpha(0.12) : root.white ? #A9A7A2 : Theme.fill;
+    // Light notch in colour: a white fill, set off by a darker track and edge.
+    property <bool> white: Theme.light && !Theme.single;
+    // White on the light notch too, as in macOS, unless everything is one ink.
+    property <color> fill-color: root.white ? #ffffff : Theme.label;
+    property <color> on-fill: root.white ? #1C1C1E : Theme.on-label;
+
+    if root.enabled: Rectangle {
+        x: 0;
+        width: root.height + root.travel * root.shown;
+        border-radius: root.height / 2;
+        background: root.fill-color;
+        border-width: root.white ? 1px : 0px;
+        border-color: #00000073;
+        Rectangle {
+            x: parent.width - self.width;
+            width: root.height;
+            height: root.height;
+            border-radius: root.height / 2;
+            // In one ink the knob has the fill's colour: a ring marks it.
+            border-width: Theme.single ? 1.5px : 1px;
+            border-color: Theme.single ? root.on-fill.with-alpha(0.55) : root.white ? #00000073 : #00000030;
+        }
+    }
+    Path {
+        x: (root.height - self.width) / 2;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: root.muted ? root.muted-icon : root.icon;
+        fill: !root.enabled ? Theme.label3 : root.muted && !Theme.single ? Theme.red : root.on-fill.with-alpha(0.7);
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? pointer : default;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.dragging = true;
+                root.moved-far = false;
+                root.press-x = self.mouse-x;
+                root.press-value = root.muted ? 0 : clamp(root.value, 0, 1);
+                root.drag-value = root.press-value;
+            } else if (event.kind == PointerEventKind.up && root.dragging) {
+                if (!root.moved-far) {
+                    if (self.mouse-x < root.height) {
+                        root.mute-clicked();
+                    } else {
+                        root.drag-value = clamp((self.mouse-x - root.height / 2) / root.travel, 0, 1);
+                        root.changed(root.drag-value);
+                    }
+                }
+                root.dragging = false;
+            }
+        }
+        moved => {
+            if (root.dragging) {
+                if (abs(self.mouse-x - root.press-x) > 3px) { root.moved-far = true; }
+                if (root.moved-far) {
+                    root.drag-value = clamp(root.press-value + (self.mouse-x - root.press-x) / root.travel, 0, 1);
+                    root.changed(root.drag-value);
+                }
+            }
+        }
+        scroll-event(event) => {
+            root.changed(clamp(root.value + (event.delta-y > 0 ? 0.04 : -0.04), 0, 1));
+            accept
+        }
+    }
+}

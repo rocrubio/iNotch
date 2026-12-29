@@ -1,0 +1,1024 @@
+// Panel contents of the open notch (M1: Overview, Control Center, Volume Mixer, Music).
+
+import { PanelIcons } from "icons.slint";
+import { Theme, Glyph } from "theme.slint";
+import { Icon, IconButton, Card, HSlider, ProgressBar, ScrollClip } from "controls.slint";
+import { Weather } from "weather.slint";
+
+export struct MixerApp {
+    key: string,
+    name: string,
+    icon: image,
+    has-icon: bool,
+    volume: float,
+    muted: bool,
+}
+
+// Now playing (Windows media session). Filled by Rust.
+export global Media {
+    in property <bool> has-session;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> app;
+    in property <bool> playing;
+    in property <bool> can-previous: true;
+    in property <bool> can-next: true;
+    in property <image> art;
+    in property <bool> has-art;
+    in property <color> tint: #2C2C2E;
+    // Bright colour from the artwork (waveform in the closed notch).
+    in property <color> accent: #FF375F;
+    in property <float> progress;
+    in property <string> elapsed;
+    in property <string> remaining;
+    callback play-pause();
+    callback next();
+    callback previous();
+    callback seek(float);
+}
+
+// System state for Overview and Control Center. Filled by Rust.
+export global Sys {
+    in property <string> time-text;
+    in property <string> weekday;
+    in property <string> day-month;
+    // "Tue": the weekday's first three letters.
+    in property <string> weekday-short;
+    // Seconds since local midnight (analog clock).
+    in property <int> seconds;
+    // Overview shows an analog clock instead of the digital one (Settings).
+    in property <bool> analog-clock;
+    in property <bool> has-battery;
+    in property <int> battery-percent;
+    in property <bool> charging;
+
+    in property <bool> wifi-available;
+    in property <bool> wifi-on;
+    // A Wi-Fi connection is up, and its name if Windows gives it freely.
+    in property <bool> wifi-connected;
+    in property <string> wifi-network;
+    in property <bool> bt-available;
+    in property <bool> bt-on;
+    in property <bool> airplane-on;
+    in property <bool> dark-on;
+    in property <bool> brightness-available;
+    in property <float> brightness;
+    in property <float> volume;
+    in property <bool> muted;
+    in property <string> output-name;
+
+    callback toggle-wifi();
+    callback toggle-bluetooth();
+    callback toggle-airplane();
+    callback toggle-dark();
+    callback set-brightness(float);
+    callback set-volume(float);
+    callback toggle-mute();
+    callback screenshot();
+    callback lock();
+    callback sleep();
+    callback open-sound-settings();
+    callback open-battery-settings();
+}
+
+export global Mixer {
+    in property <[MixerApp]> apps;
+    callback set-app-volume(string, float);
+    callback toggle-app-mute(string);
+}
+
+// Album art, or a music glyph on a tinted square.
+component Artwork inherits Rectangle {
+    in property <length> radius: 12px;
+    border-radius: root.radius;
+    clip: true;
+    background: Media.has-art ? transparent : Theme.fill;
+    if Media.has-art: Image {
+        width: parent.width;
+        height: parent.height;
+        source: Media.art;
+        image-fit: cover;
+    }
+    if !Media.has-art: Icon { text: Glyph.music; font-size: root.height * 0.38; color: Theme.label3; }
+}
+
+component PlayControls inherits HorizontalLayout {
+    in property <length> size: 20px;
+    spacing: 6px;
+    alignment: center;
+    IconButton {
+        glyph: Glyph.previous;
+        size: root.size * 0.8;
+        width: root.size * 2;
+        height: root.size * 1.7;
+        opacity: Media.can-previous ? 1 : 0.35;
+        clicked => { Media.previous(); }
+    }
+    IconButton {
+        glyph: Media.playing ? Glyph.pause : Glyph.play;
+        size: root.size;
+        width: root.size * 2.2;
+        height: root.size * 1.9;
+        clicked => { Media.play-pause(); }
+    }
+    IconButton {
+        glyph: Glyph.next;
+        size: root.size * 0.8;
+        width: root.size * 2;
+        height: root.size * 1.7;
+        opacity: Media.can-next ? 1 : 0.35;
+        clicked => { Media.next(); }
+    }
+}
+
+component TileHeader inherits HorizontalLayout {
+    // Vector icon (SVG path in a 20x20 box), as on the panel tabs.
+    in property <string> icon;
+    in property <string> title;
+    in property <color> accent;
+    spacing: 6px;
+    alignment: start;
+    VerticalLayout {
+        alignment: center;
+        Path { width: 14px; height: 14px; viewbox-width: 20; viewbox-height: 20; commands: root.icon; fill: root.accent; }
+    }
+    Text { text: root.title; font-size: 12px; font-weight: 600; color: root.accent; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+}
+
+// ---------------------------------------------------------------------------
+// Overview
+// ---------------------------------------------------------------------------
+
+// Clock face like Apple's Clock widget: numbers, minute ticks, black hands and
+// an orange second hand. Drawn in a 100x100 box.
+component AnalogClock inherits Rectangle {
+    // Seconds since local midnight.
+    in property <int> seconds;
+    property <angle> hour-angle: mod(root.seconds, 43200) / 3600 * 30deg;
+    property <angle> minute-angle: mod(root.seconds, 3600) / 60 * 6deg;
+    property <angle> second-angle: mod(root.seconds, 60) * 6deg;
+    property <color> ink: Theme.label;
+    property <color> hand-second: Theme.single ? Theme.label : Theme.orange;
+    border-radius: self.width / 2;
+    background: Theme.light ? #FFFFFF : #000000;
+    border-width: 1px;
+    border-color: Theme.separator;
+
+    Path { width: root.width; height: root.height; viewbox-width: 100; viewbox-height: 100; fill: root.ink.with-alpha(0.32);
+        commands: "M54.90 6.77 L55.21 3.79 L54.51 3.72 L54.20 6.70 Z M59.39 7.52 L60.01 4.59 L59.33 4.44 L58.70 7.38 Z M63.78 8.74 L64.70 5.88 L64.04 5.67 L63.11 8.52 Z M68.01 10.40 L69.23 7.66 L68.59 7.38 L67.37 10.12 Z M75.85 15.01 L77.62 12.59 L77.05 12.17 L75.29 14.60 Z M79.37 17.91 L81.37 15.68 L80.85 15.21 L78.85 17.44 Z M82.56 21.15 L84.79 19.15 L84.32 18.63 L82.09 20.63 Z M85.40 24.71 L87.83 22.95 L87.41 22.38 L84.99 24.15 Z M89.88 32.63 L92.62 31.41 L92.34 30.77 L89.60 31.99 Z M91.48 36.89 L94.33 35.96 L94.12 35.30 L91.26 36.22 Z M92.62 41.30 L95.56 40.67 L95.41 39.99 L92.48 40.61 Z M93.30 45.80 L96.28 45.49 L96.21 44.79 L93.23 45.10 Z M93.23 54.90 L96.21 55.21 L96.28 54.51 L93.30 54.20 Z M92.48 59.39 L95.41 60.01 L95.56 59.33 L92.62 58.70 Z M91.26 63.78 L94.12 64.70 L94.33 64.04 L91.48 63.11 Z M89.60 68.01 L92.34 69.23 L92.62 68.59 L89.88 67.37 Z M84.99 75.85 L87.41 77.62 L87.83 77.05 L85.40 75.29 Z M82.09 79.37 L84.32 81.37 L84.79 80.85 L82.56 78.85 Z M78.85 82.56 L80.85 84.79 L81.37 84.32 L79.37 82.09 Z M75.29 85.40 L77.05 87.83 L77.62 87.41 L75.85 84.99 Z M67.37 89.88 L68.59 92.62 L69.23 92.34 L68.01 89.60 Z M63.11 91.48 L64.04 94.33 L64.70 94.12 L63.78 91.26 Z M58.70 92.62 L59.33 95.56 L60.01 95.41 L59.39 92.48 Z M54.20 93.30 L54.51 96.28 L55.21 96.21 L54.90 93.23 Z M45.10 93.23 L44.79 96.21 L45.49 96.28 L45.80 93.30 Z M40.61 92.48 L39.99 95.41 L40.67 95.56 L41.30 92.62 Z M36.22 91.26 L35.30 94.12 L35.96 94.33 L36.89 91.48 Z M31.99 89.60 L30.77 92.34 L31.41 92.62 L32.63 89.88 Z M24.15 84.99 L22.38 87.41 L22.95 87.83 L24.71 85.40 Z M20.63 82.09 L18.63 84.32 L19.15 84.79 L21.15 82.56 Z M17.44 78.85 L15.21 80.85 L15.68 81.37 L17.91 79.37 Z M14.60 75.29 L12.17 77.05 L12.59 77.62 L15.01 75.85 Z M10.12 67.37 L7.38 68.59 L7.66 69.23 L10.40 68.01 Z M8.52 63.11 L5.67 64.04 L5.88 64.70 L8.74 63.78 Z M7.38 58.70 L4.44 59.33 L4.59 60.01 L7.52 59.39 Z M6.70 54.20 L3.72 54.51 L3.79 55.21 L6.77 54.90 Z M6.77 45.10 L3.79 44.79 L3.72 45.49 L6.70 45.80 Z M7.52 40.61 L4.59 39.99 L4.44 40.67 L7.38 41.30 Z M8.74 36.22 L5.88 35.30 L5.67 35.96 L8.52 36.89 Z M10.40 31.99 L7.66 30.77 L7.38 31.41 L10.12 32.63 Z M15.01 24.15 L12.59 22.38 L12.17 22.95 L14.60 24.71 Z M17.91 20.63 L15.68 18.63 L15.21 19.15 L17.44 21.15 Z M21.15 17.44 L19.15 15.21 L18.63 15.68 L20.63 17.91 Z M24.71 14.60 L22.95 12.17 L22.38 12.59 L24.15 15.01 Z M32.63 10.12 L31.41 7.38 L30.77 7.66 L31.99 10.40 Z M36.89 8.52 L35.96 5.67 L35.30 5.88 L36.22 8.74 Z M41.30 7.38 L40.67 4.44 L39.99 4.59 L40.61 7.52 Z M45.80 6.70 L45.49 3.72 L44.79 3.79 L45.10 6.77 Z"; }
+    Path { width: root.width; height: root.height; viewbox-width: 100; viewbox-height: 100; fill: root.ink;
+        commands: "M50.70 8.50 L50.70 3.50 L49.30 3.50 L49.30 8.50 Z M71.36 14.41 L73.86 10.08 L72.64 9.38 L70.14 13.71 Z M86.29 29.86 L90.62 27.36 L89.92 26.14 L85.59 28.64 Z M91.50 50.70 L96.50 50.70 L96.50 49.30 L91.50 49.30 Z M85.59 71.36 L89.92 73.86 L90.62 72.64 L86.29 70.14 Z M70.14 86.29 L72.64 90.62 L73.86 89.92 L71.36 85.59 Z M49.30 91.50 L49.30 96.50 L50.70 96.50 L50.70 91.50 Z M28.64 85.59 L26.14 89.92 L27.36 90.62 L29.86 86.29 Z M13.71 70.14 L9.38 72.64 L10.08 73.86 L14.41 71.36 Z M8.50 49.30 L3.50 49.30 L3.50 50.70 L8.50 50.70 Z M14.41 28.64 L10.08 26.14 L9.38 27.36 L13.71 29.86 Z M29.86 13.71 L27.36 9.38 L26.14 10.08 L28.64 14.41 Z"; }
+    for i in 12: Text {
+        property <angle> a: (i + 1) * 30deg;
+        width: 22px;
+        height: 16px;
+        x: root.width / 2 + root.width * 0.33 * sin(self.a) - self.width / 2;
+        y: root.height / 2 - root.height * 0.33 * cos(self.a) - self.height / 2;
+        text: i + 1;
+        font-family: Theme.display-font;
+        font-size: root.width * 0.095;
+        font-weight: 600;
+        color: root.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    // Hour hand.
+    Path {
+        width: root.width; height: root.height; viewbox-width: 100; viewbox-height: 100;
+        stroke: root.ink; stroke-width: root.width * 0.045; stroke-line-cap: round;
+        MoveTo { x: 50; y: 50; }
+        LineTo { x: 50 + 23 * sin(root.hour-angle); y: 50 - 23 * cos(root.hour-angle); }
+    }
+    // Minute hand.
+    Path {
+        width: root.width; height: root.height; viewbox-width: 100; viewbox-height: 100;
+        stroke: root.ink; stroke-width: root.width * 0.032; stroke-line-cap: round;
+        MoveTo { x: 50; y: 50; }
+        LineTo { x: 50 + 36 * sin(root.minute-angle); y: 50 - 36 * cos(root.minute-angle); }
+    }
+    // Second hand, with its short tail.
+    Path {
+        width: root.width; height: root.height; viewbox-width: 100; viewbox-height: 100;
+        stroke: root.hand-second; stroke-width: root.width * 0.012; stroke-line-cap: round;
+        MoveTo { x: 50 - 9 * sin(root.second-angle); y: 50 + 9 * cos(root.second-angle); }
+        LineTo { x: 50 + 40 * sin(root.second-angle); y: 50 - 40 * cos(root.second-angle); }
+    }
+    Rectangle { width: root.width * 0.06; height: self.width; border-radius: self.width / 2; background: root.hand-second; }
+    Rectangle { width: root.width * 0.022; height: self.width; border-radius: self.width / 2; background: root.light-dot; }
+    property <color> light-dot: Theme.light ? #FFFFFF : #000000;
+}
+
+// iOS status bar battery: the level as a fill over a dimmer body, the number
+// inside. Charging is green with a bolt, 20 % or less is red.
+component Battery inherits Rectangle {
+    property <bool> low: !Sys.charging && Sys.battery-percent <= 20;
+    property <color> level: Theme.single ? Theme.mono-ink
+        : Sys.charging ? (Theme.light ? #34C759 : #30D158)
+        : root.low ? Theme.red
+        : Theme.ink;
+    // The light notch's coloured bodies are pale with dark text; everything else
+    // is deep enough for white or black.
+    property <bool> pale: Theme.light && !Theme.single && (Sys.charging || root.low);
+    property <color> track: root.pale ? root.level.mix(#ffffff, 0.45)
+        : root.level.mix(Theme.card, Theme.light ? (Theme.single && Theme.accent > 0 ? 0.7 : 0.58) : 0.65);
+    property <color> number: root.pale ? #000000
+        : Theme.light ? #ffffff
+        : root.low && !Theme.single ? #ffffff
+        : #000000;
+    width: 31px;
+    height: 14px;
+
+    // Body: the track, and the same shape again clipped to the level.
+    Rectangle {
+        x: 0;
+        width: 28px;
+        border-radius: 4.5px;
+        background: root.track;
+    }
+    Rectangle {
+        x: 0;
+        width: Sys.battery-percent <= 0 ? 0px : max(2px, 28px * min(Sys.battery-percent / 100, 1));
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: 28px;
+            border-radius: 4.5px;
+            background: root.level;
+        }
+    }
+    // Terminal.
+    Path {
+        x: 29px;
+        y: 4.5px;
+        width: 2px;
+        height: 5px;
+        viewbox-width: 2;
+        viewbox-height: 5;
+        commands: "M0 0 C1.1 0.4 2 1.4 2 2.5 C2 3.6 1.1 4.6 0 5 Z";
+        fill: Sys.battery-percent >= 100 ? root.level : root.track;
+    }
+    HorizontalLayout {
+        x: 0;
+        y: -0.5px;
+        width: 28px;
+        alignment: center;
+        spacing: 0.5px;
+        if Sys.charging: VerticalLayout {
+            alignment: center;
+            Path {
+                width: 6px;
+                height: 9px;
+                viewbox-width: 10;
+                viewbox-height: 15;
+                commands: "M6.4 0 L0 8.6 H4.1 L3.2 15 L10 6 H5.6 Z";
+                fill: root.number;
+            }
+        }
+        Text {
+            text: Sys.battery-percent;
+            font-size: 10px;
+            font-weight: 700;
+            color: root.number;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The battery with a hover area around it; opens Battery settings.
+component BatteryButton inherits Rectangle {
+    width: 39px;
+    height: 24px;
+    border-radius: 8px;
+    background: touch.has-hover ? Theme.fill : transparent;
+    Battery { }
+    touch := TouchArea { clicked => { Sys.open-battery-settings(); } }
+}
+
+export component OverviewPanel inherits Rectangle {
+    in property <string> up-next-title;
+    in property <string> up-next-detail;
+    callback open-music();
+    callback open-timers();
+    callback open-weather();
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 6px;
+        padding-bottom: 16px;
+        spacing: 10px;
+
+        // Clock: digital like the Lock Screen, or Apple's analog face.
+        Card {
+            width: 156px;
+            if !Sys.analog-clock: VerticalLayout {
+                padding-left: 16px;
+                padding-right: 10px;
+                padding-top: 18px;
+                padding-bottom: 36px;
+                spacing: 0px;
+                Text { text: Sys.weekday; font-size: 12px; font-weight: 700; color: Theme.red; }
+                Text { text: Sys.time-text; font-family: Theme.display-font; font-size: 46px; font-weight: 600; color: Theme.label; }
+                Text { text: Sys.day-month; font-size: 13px; color: Theme.label2; }
+                Rectangle { vertical-stretch: 1; }
+            }
+            // Its body starts where the text above does.
+            if !Sys.analog-clock && Sys.has-battery: BatteryButton {
+                x: 12px;
+                y: parent.height - self.height - 11px;
+            }
+            if Sys.analog-clock: VerticalLayout {
+                padding-left: 12px;
+                padding-right: 6px;
+                padding-bottom: 8px;
+                // The face, centred in the space above the date.
+                Rectangle {
+                    vertical-stretch: 1;
+                    AnalogClock { width: 138px; height: 138px; seconds: Sys.seconds; }
+                }
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 4px;
+                    Text { text: Sys.weekday-short; font-size: 11px; font-weight: 700; color: Theme.red; vertical-alignment: center; }
+                    Text { text: Sys.day-month; font-size: 11px; color: Theme.label2; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                    if Sys.has-battery: BatteryButton { }
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 10px;
+
+            // Weather, like Apple's medium widget: now on the left, the next hours on the right.
+            weather := Rectangle {
+                vertical-stretch: 1;
+                border-radius: 18px;
+                property <bool> sky: Weather.has-data && !Theme.single;
+                property <color> ink: self.sky ? Weather.sky-ink : Theme.label;
+                property <color> ink2: self.sky ? Weather.sky-ink.with-alpha(0.78) : Theme.label2;
+                background: self.sky ? Weather.sky-brush(Weather.sky, Weather.is-day) : Theme.card;
+                clip: true;
+                TouchArea { clicked => { root.open-weather(); } }
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 14px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        width: 112px;
+                        spacing: 0px;
+                        Text {
+                            text: Weather.has-data ? Weather.city : "Weather";
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: weather.ink;
+                            overflow: elide;
+                        }
+                        if Weather.has-data: Text {
+                            text: Weather.temp;
+                            font-family: Theme.display-font;
+                            font-size: 40px;
+                            font-weight: 300;
+                            color: weather.ink;
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                        if Weather.has-data: HorizontalLayout {
+                            spacing: 4px;
+                            Text {
+                                text: Weather.glyph;
+                                font-family: Weather.symbols;
+                                font-size: 12px;
+                                color: Theme.single ? weather.ink : Weather.tint(Weather.is-day && Weather.sky == 0 ? 1 : 0);
+                                vertical-alignment: center;
+                            }
+                            Text { text: Weather.condition; font-size: 11px; font-weight: 600; color: weather.ink; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+                        }
+                        if Weather.has-data: Text { text: Weather.high-low; font-size: 11px; color: weather.ink2; overflow: elide; }
+                        if !Weather.has-data: Text {
+                            text: !Weather.has-city ? "Choose a city in Settings" : (Weather.loading ? "Loading…" : "Unavailable");
+                            font-size: 12px;
+                            color: Theme.label3;
+                            wrap: word-wrap;
+                        }
+                    }
+                    // Next hours, placed by hand so extra ones are simply cut off.
+                    hours := Rectangle {
+                        horizontal-stretch: 1;
+                        clip: true;
+                        property <length> column: self.width / 4;
+                        if Weather.has-data: Rectangle {
+                            x: 0;
+                            width: 1px;
+                            height: parent.height - 16px;
+                            background: weather.ink.with-alpha(0.18);
+                        }
+                        for h[i] in Weather.hours: VerticalLayout {
+                            x: i * hours.column;
+                            width: hours.column;
+                            visible: i < 4;
+                            alignment: center;
+                            spacing: 5px;
+                            Text { text: h.label; font-size: 11px; font-weight: i == 0 ? 600 : 400; color: weather.ink2; horizontal-alignment: center; }
+                            Text {
+                                text: h.glyph;
+                                font-family: Weather.symbols;
+                                font-size: 17px;
+                                height: 22px;
+                                color: Theme.single ? weather.ink : Weather.tint(h.tint);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            Text { text: h.temp; font-size: 13px; font-weight: 600; color: weather.ink; horizontal-alignment: center; }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                height: 66px;
+                spacing: 10px;
+
+                // Up next: running timer or next alarm.
+                Card {
+                    width: 112px;
+                    TouchArea { clicked => { root.open-timers(); } }
+                    VerticalLayout {
+                        padding: 10px;
+                        padding-left: 11px;
+                        padding-right: 6px;
+                        spacing: 1px;
+                        TileHeader { icon: PanelIcons.paths[9]; title: "Up Next"; accent: Theme.orange; }
+                        Rectangle { vertical-stretch: 1; }
+                        if root.up-next-title == "": Text { text: "Nothing scheduled"; font-size: 11px; color: Theme.label3; overflow: elide; }
+                        if root.up-next-title != "": Text { text: root.up-next-title; font-family: Theme.display-font; font-size: 16px; font-weight: 600; color: Theme.label; overflow: elide; }
+                        if root.up-next-title != "": Text { text: root.up-next-detail; font-size: 10px; color: Theme.label2; overflow: elide; }
+                    }
+                }
+
+                // Now playing.
+                Card {
+                    horizontal-stretch: 1;
+                    background: Media.has-session && !Theme.single ? Theme.tinted-by(Media.tint) : Theme.card;
+                    animate background { duration: 400ms; }
+                    // Under the buttons, so they still get their clicks.
+                    TouchArea { clicked => { root.open-music(); } }
+                    HorizontalLayout {
+                        padding: 10px;
+                        padding-right: 4px;
+                        spacing: 9px;
+                        if Media.has-session: Artwork { width: 46px; height: 46px; radius: 9px; }
+                        if !Media.has-session: Rectangle {
+                            width: 46px;
+                            height: 46px;
+                            border-radius: 9px;
+                            background: Theme.pink.with-alpha(0.16);
+                            Path { width: 22px; height: 22px; viewbox-width: 20; viewbox-height: 20; commands: PanelIcons.paths[3]; fill: Theme.pink; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 1px;
+                            horizontal-stretch: 1;
+                            Text { text: Media.has-session ? Media.title : "Not Playing"; font-size: 12px; font-weight: 600; color: Media.has-session ? Theme.label : Theme.label2; overflow: elide; }
+                            Text { text: Media.has-session ? Media.artist : "Music shows here"; font-size: 11px; color: Media.has-session ? Theme.label2 : Theme.label3; overflow: elide; }
+                        }
+                        if Media.has-session: VerticalLayout {
+                            alignment: center;
+                            IconButton {
+                                glyph: Media.playing ? Glyph.pause : Glyph.play;
+                                size: 15px;
+                                width: 32px;
+                                height: 30px;
+                                clicked => { Media.play-pause(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Control Center
+// ---------------------------------------------------------------------------
+
+// One rounded module of the Control Center grid.
+component Module inherits Rectangle {
+    in property <bool> hover;
+    // Concentric with the open notch's corners (30 px less the 16 px margin).
+    border-radius: 14px;
+    background: root.hover ? Theme.card-hover : Theme.card;
+}
+
+// The round icon of a tile: filled with the accent while on.
+component Dot inherits Rectangle {
+    in property <string> icon;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <color> accent: Theme.blue;
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
+    background: !root.enabled ? Theme.fill.with-alpha(0.12) : root.on ? root.accent : Theme.fill;
+    animate background { duration: 180ms; easing: ease-out; }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: root.icon;
+        fill: !root.enabled ? Theme.label3 : root.on ? Theme.on-accent : Theme.label;
+    }
+}
+
+// Wide tile: round icon, name and status.
+component ConnectionTile inherits Module {
+    in property <string> icon;
+    in property <string> name;
+    in property <string> status;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback toggled();
+    hover: touch.has-hover;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout { alignment: center; Dot { icon: root.icon; on: root.on; enabled: root.enabled; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.name; font-size: 12px; font-weight: 600; color: root.enabled ? Theme.label : Theme.label3; overflow: elide; }
+            Text { text: root.status; font-size: 11px; color: root.enabled ? Theme.label2-strong : Theme.label3; overflow: elide; }
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.toggled(); }
+    }
+}
+
+// Small square module: round icon over its name.
+component ActionTile inherits Module {
+    in property <string> icon;
+    in property <string> name;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <color> accent: Theme.blue;
+    callback clicked();
+    width: 72px;
+    height: 60px;
+    hover: touch.has-hover;
+    Dot { x: (parent.width - self.width) / 2; y: 7px; icon: root.icon; on: root.on; enabled: root.enabled; accent: root.accent; }
+    Text {
+        x: 2px;
+        y: 40px;
+        width: parent.width - 4px;
+        height: 14px;
+        text: root.name;
+        font-size: 10px;
+        color: root.enabled ? Theme.label2-strong : Theme.label3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Display and Sound: a title over a thick slider.
+component SliderModule inherits Module {
+    in property <string> title;
+    in property <string> icon;
+    in property <string> muted-icon;
+    in property <float> value;
+    in property <bool> muted;
+    in property <bool> enabled: true;
+    callback changed(float);
+    callback mute-clicked();
+    height: 66px;
+    Text {
+        x: 12px;
+        y: 10px;
+        height: 16px;
+        text: root.title;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.enabled ? Theme.label : Theme.label3;
+        vertical-alignment: center;
+    }
+    // To the right of the title (the Sound module's output device).
+    @children
+    HSlider {
+        x: 10px;
+        y: 32px;
+        width: parent.width - 20px;
+        icon: root.icon;
+        muted-icon: root.muted-icon;
+        value: root.value;
+        muted: root.muted;
+        enabled: root.enabled;
+        changed(v) => { root.changed(v); }
+        mute-clicked => { root.mute-clicked(); }
+    }
+}
+
+// Filled transport button, as in Apple's Now Playing (symbol in a 20x20 box).
+component MediaButton inherits Rectangle {
+    in property <string> commands;
+    in property <length> size: 18px;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 36px;
+    height: 30px;
+    border-radius: 8px;
+    background: touch.has-hover ? Theme.fill : transparent;
+    Path {
+        width: root.size;
+        height: root.size;
+        viewbox-width: 20;
+        viewbox-height: 20;
+        commands: root.commands;
+        fill: root.enabled ? Theme.label : Theme.label3;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Three faders (drawn here: there is no matching panel icon).
+global Drawn {
+    out property <string> faders: "M4 2 H5 V10 H4 Z M4 15 H5 V18 H4 Z M2 11 H7 V14 H2 Z M9.5 2 H10.5 V4 H9.5 Z M9.5 9 H10.5 V18 H9.5 Z M7.5 5 H12.5 V8 H7.5 Z M15 2 H16 V11 H15 Z M15 16 H16 V18 H15 Z M13 12 H18 V15 H13 Z";
+}
+
+// A 6-column grid: 72 px columns and 8 px gaps in 472 px.
+export component ControlCenterPanel inherits Rectangle {
+    callback open-mixer();
+    callback open-music();
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 16px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            height: 108px;
+            spacing: 8px;
+
+            VerticalLayout {
+                width: 232px;
+                spacing: 8px;
+                ConnectionTile {
+                    height: 50px;
+                    icon: PanelIcons.wifi;
+                    name: "Wi-Fi";
+                    status: !Sys.wifi-available ? "Not Available"
+                        : !Sys.wifi-on ? "Off"
+                        : !Sys.wifi-connected ? "Not Connected"
+                        : Sys.wifi-network != "" ? Sys.wifi-network : "Connected";
+                    on: Sys.wifi-on;
+                    enabled: Sys.wifi-available;
+                    toggled => { Sys.toggle-wifi(); }
+                }
+                ConnectionTile {
+                    height: 50px;
+                    icon: PanelIcons.bluetooth;
+                    name: "Bluetooth";
+                    status: !Sys.bt-available ? "Not Available" : Sys.bt-on ? "On" : "Off";
+                    on: Sys.bt-on;
+                    enabled: Sys.bt-available;
+                    toggled => { Sys.toggle-bluetooth(); }
+                }
+            }
+
+            // Now playing.
+            Module {
+                width: 232px;
+                background: Media.has-session && !Theme.single ? Theme.tinted-by(Media.tint) : Theme.card;
+                animate background { duration: 400ms; }
+                TouchArea { clicked => { root.open-music(); } }
+                HorizontalLayout {
+                    x: 10px;
+                    y: 10px;
+                    width: parent.width - 20px;
+                    height: 44px;
+                    spacing: 10px;
+                    if Media.has-session: Artwork { width: 44px; height: 44px; radius: 8px; }
+                    if !Media.has-session: Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 8px;
+                        background: Theme.fill;
+                        Path { width: 20px; height: 20px; viewbox-width: 20; viewbox-height: 20; commands: PanelIcons.paths[3]; fill: Theme.label3; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: Media.has-session ? Media.title : "Not Playing"; font-size: 12px; font-weight: 600; color: Media.has-session ? Theme.label : Theme.label2-strong; overflow: elide; }
+                        if Media.has-session: Text { text: Media.artist; font-size: 11px; color: Theme.light && !Theme.single ? #3C3C43 : Theme.label2-strong; overflow: elide; }
+                    }
+                }
+                // Dimmed while there is nothing to control.
+                HorizontalLayout {
+                    y: 66px;
+                    height: 30px;
+                    alignment: center;
+                    spacing: 12px;
+                    MediaButton {
+                        commands: "M10 5 L2.5 10 L10 15 Z M17.5 5 L10 10 L17.5 15 Z";
+                        enabled: Media.has-session && Media.can-previous;
+                        clicked => { Media.previous(); }
+                    }
+                    MediaButton {
+                        size: 20px;
+                        commands: Media.has-session && Media.playing
+                            ? "M4.5 3.5 H8.5 V16.5 H4.5 Z M11.5 3.5 H15.5 V16.5 H11.5 Z"
+                            : "M5 3 L17 10 L5 17 Z";
+                        enabled: Media.has-session;
+                        clicked => { Media.play-pause(); }
+                    }
+                    MediaButton {
+                        commands: "M2.5 5 L10 10 L2.5 15 Z M10 5 L17.5 10 L10 15 Z";
+                        enabled: Media.has-session && Media.can-next;
+                        clicked => { Media.next(); }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            SliderModule {
+                width: 232px;
+                title: "Display";
+                icon: PanelIcons.brightness;
+                muted-icon: PanelIcons.brightness;
+                value: Sys.brightness;
+                enabled: Sys.brightness-available;
+                changed(v) => { Sys.set-brightness(v); }
+            }
+            SliderModule {
+                width: 232px;
+                title: "Sound";
+                icon: PanelIcons.speaker;
+                muted-icon: PanelIcons.speaker-mute;
+                value: Sys.volume;
+                muted: Sys.muted;
+                changed(v) => { Sys.set-volume(v); }
+                mute-clicked => { Sys.toggle-mute(); }
+                // Output device; opens Sound settings.
+                Rectangle {
+                    x: 60px;
+                    y: 8px;
+                    width: parent.width - 66px;
+                    height: 20px;
+                    HorizontalLayout {
+                        padding-right: 6px;
+                        spacing: 4px;
+                        alignment: stretch;
+                        Text {
+                            text: Sys.output-name;
+                            font-size: 11px;
+                            color: output.has-hover ? Theme.label : Theme.label2-strong;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Path {
+                                width: 5px;
+                                height: 8px;
+                                viewbox-width: 5;
+                                viewbox-height: 8;
+                                commands: "M1 1 L4 4 L1 7";
+                                stroke: output.has-hover ? Theme.label : Theme.label3;
+                                stroke-width: 1.3px;
+                                stroke-line-cap: round;
+                                stroke-line-join: round;
+                            }
+                        }
+                    }
+                    output := TouchArea { clicked => { Sys.open-sound-settings(); } }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            ActionTile {
+                icon: PanelIcons.airplane;
+                name: "Airplane";
+                on: Sys.airplane-on;
+                enabled: Sys.wifi-available || Sys.bt-available;
+                accent: Theme.orange;
+                clicked => { Sys.toggle-airplane(); }
+            }
+            ActionTile {
+                icon: PanelIcons.dark;
+                name: "Dark Mode";
+                on: Sys.dark-on;
+                accent: Theme.indigo;
+                clicked => { Sys.toggle-dark(); }
+            }
+            ActionTile { icon: Drawn.faders; name: "Mixer"; clicked => { root.open-mixer(); } }
+            ActionTile { icon: PanelIcons.screenshot; name: "Screenshot"; clicked => { Sys.screenshot(); } }
+            ActionTile { icon: PanelIcons.lock; name: "Lock"; clicked => { Sys.lock(); } }
+            ActionTile { icon: PanelIcons.sleep; name: "Sleep"; clicked => { Sys.sleep(); } }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Volume Mixer
+// ---------------------------------------------------------------------------
+
+component SectionTitle inherits Text {
+    height: 16px;
+    font-size: 11px;
+    font-weight: 600;
+    color: Theme.label3;
+}
+
+// One mixer row: icon, name and level, then the capsule slider.
+component MixerRow inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> detail;
+    in property <float> volume;
+    in property <bool> muted;
+    callback changed(float);
+    callback toggle-mute();
+    spacing: 10px;
+    @children
+    VerticalLayout {
+        width: 104px;
+        alignment: center;
+        spacing: 1px;
+        Text { text: root.name; font-size: 12px; font-weight: 600; color: Theme.label; overflow: elide; }
+        Text {
+            text: root.detail != "" ? root.detail : (root.muted ? "Muted" : round(root.volume * 100) + "%");
+            font-size: 11px;
+            color: root.muted && root.detail == "" ? (Theme.light && !Theme.single ? #C4001D : Theme.red) : Theme.label3-strong;
+            overflow: elide;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        HSlider {
+            value: root.volume;
+            muted: root.muted;
+            icon: PanelIcons.speaker;
+            muted-icon: PanelIcons.speaker-mute;
+            changed(v) => { root.changed(v); }
+            mute-clicked => { root.toggle-mute(); }
+        }
+    }
+}
+
+export component MixerPanel inherits Rectangle {
+    property <length> row-h: 46px;
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 6px;
+        padding-bottom: 16px;
+        spacing: 8px;
+        alignment: start;
+
+        // Master volume of the output device.
+        Card {
+            height: 58px;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                MixerRow {
+                    name: "Output";
+                    detail: Sys.muted ? "Muted" : Sys.output-name;
+                    volume: Sys.volume;
+                    muted: Sys.muted;
+                    changed(v) => { Sys.set-volume(v); }
+                    toggle-mute => { Sys.toggle-mute(); }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 30px;
+                            height: 30px;
+                            border-radius: 8px;
+                            background: Theme.blue;
+                            Path { width: 17px; height: 17px; viewbox-width: 20; viewbox-height: 20; commands: PanelIcons.speaker; fill: Theme.on-accent; }
+                            TouchArea { clicked => { Sys.open-sound-settings(); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionTitle { text: "Apps"; color: Theme.label3-strong; }
+        if Mixer.apps.length == 0: Card {
+            height: 56px;
+            Text { text: "No apps are playing sound"; font-size: 12px; color: Theme.label3-strong; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        // As tall as its rows, up to the space left; then it scrolls.
+        if Mixer.apps.length > 0: Card {
+            height: min(Mixer.apps.length * root.row-h + 8px, root.height - 128px);
+            ScrollClip {
+                y: 4px;
+                height: parent.height - 8px;
+                border-top-left-radius: 14px;
+                border-top-right-radius: 14px;
+                Flickable {
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        width: parent.width;
+                        for app[i] in Mixer.apps: Rectangle {
+                            height: root.row-h;
+                            if i > 0: Rectangle { x: 52px; y: 0; width: parent.width - 64px; height: 1px; background: Theme.separator; }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                MixerRow {
+                                    name: app.name;
+                                    volume: app.volume;
+                                    muted: app.muted;
+                                    changed(v) => { Mixer.set-app-volume(app.key, v); }
+                                    toggle-mute => { Mixer.toggle-app-mute(app.key); }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 30px;
+                                            height: 30px;
+                                            border-radius: 8px;
+                                            opacity: app.muted ? 0.45 : 1;
+                                            background: app.has-icon ? transparent : Theme.fill-strong;
+                                            if app.has-icon: Image { width: 28px; height: 28px; source: app.icon; }
+                                            if !app.has-icon: Path { width: 16px; height: 16px; viewbox-width: 20; viewbox-height: 20; commands: PanelIcons.speaker; fill: Theme.label2; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Music
+// ---------------------------------------------------------------------------
+
+export component MusicPanel inherits Rectangle {
+    // Album-tinted backdrop fading into the notch.
+    Rectangle {
+        background: Media.has-session && !Theme.single
+            ? @linear-gradient(180deg, Theme.tinted-by(Media.tint) 0%, Theme.tinted-by(Media.tint).with-alpha(0.35) 55%, transparent 100%)
+            : transparent;
+    }
+
+    if !Media.has-session: VerticalLayout {
+        alignment: center;
+        spacing: 6px;
+        Icon { text: Glyph.music; font-size: 30px; color: Theme.pink; }
+        Text { text: "Nothing is playing"; font-size: 15px; font-weight: 600; color: Theme.label; horizontal-alignment: center; }
+        Text { text: "Start music in Spotify, a browser or any media app."; font-size: 12px; color: Theme.label3; horizontal-alignment: center; }
+    }
+
+    if Media.has-session: HorizontalLayout {
+        padding-left: 22px;
+        padding-right: 22px;
+        padding-top: 14px;
+        padding-bottom: 18px;
+        spacing: 20px;
+        VerticalLayout {
+            alignment: center;
+            Artwork { width: 140px; height: 140px; radius: 16px; }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            alignment: center;
+            Text { text: Media.app; font-size: 11px; font-weight: 600; color: Theme.label3; }
+            Text { text: Media.title; font-family: Theme.display-font; font-size: 19px; font-weight: 600; color: Theme.label; overflow: elide; }
+            Text { text: Media.artist; font-size: 14px; color: Theme.label2; overflow: elide; }
+            Rectangle { height: 10px; }
+            ProgressBar {
+                value: Media.progress;
+                seek(v) => { Media.seek(v); }
+            }
+            HorizontalLayout {
+                Text { text: Media.elapsed; font-size: 11px; color: Theme.label3; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: Media.remaining; font-size: 11px; color: Theme.label3; }
+            }
+            Rectangle { height: 4px; }
+            PlayControls { size: 22px; }
+        }
+    }
+}

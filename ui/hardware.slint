@@ -1,0 +1,154 @@
+// M4: Hardware panel. CPU, GPU, memory and network with small live graphs.
+
+import { Theme } from "theme.slint";
+import { Icon } from "controls.slint";
+
+// Filled by Rust once a second while the panel is shown.
+export global Hardware {
+    in property <string> cpu;
+    in property <string> cpu-detail;
+    in property <bool> has-gpu: true;
+    in property <string> gpu;
+    in property <string> gpu-detail;
+    in property <string> memory;
+    in property <string> memory-detail;
+    in property <string> down;
+    in property <string> up;
+    in property <string> ping;
+    // 0–1 per second, oldest first.
+    in property <[float]> cpu-history;
+    in property <[float]> gpu-history;
+    in property <[float]> memory-history;
+    in property <[float]> down-history;
+    in property <[float]> up-history;
+}
+
+// Bar sparkline, newest bar at the right edge.
+component Bars inherits Rectangle {
+    in property <[float]> values;
+    in property <color> bar-color;
+    // Grow down from the top edge instead of up from the bottom.
+    in property <bool> hanging;
+    // A full history (36 samples) spans the whole width.
+    property <length> step: root.width / 36;
+    clip: true;
+    for v[i] in root.values: Rectangle {
+        x: root.width - (root.values.length - i) * root.step;
+        width: max(2px, root.step - 1.5px);
+        height: max(1px, root.height * min(1, v));
+        y: root.hanging ? 0px : root.height - self.height;
+        border-radius: 1px;
+        // Older samples fade out.
+        background: root.bar-color.with-alpha(0.3 + 0.7 * (i + 1) / root.values.length);
+    }
+}
+
+component Header inherits HorizontalLayout {
+    in property <string> glyph;
+    in property <string> title;
+    in property <color> accent;
+    spacing: 6px;
+    alignment: start;
+    Icon { text: root.glyph; font-size: 12px; color: root.accent; }
+    Text { text: root.title; font-size: 12px; font-weight: 600; color: root.accent; vertical-alignment: center; }
+}
+
+component Meter inherits Rectangle {
+    in property <string> glyph;
+    in property <string> title;
+    in property <color> accent;
+    in property <string> value;
+    in property <string> detail;
+    in property <[float]> history;
+    border-radius: 18px;
+    background: Theme.card;
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 10px;
+        VerticalLayout {
+            width: 112px;
+            spacing: 2px;
+            Header { glyph: root.glyph; title: root.title; accent: root.accent; }
+            Rectangle { vertical-stretch: 1; }
+            Text { text: root.value; font-family: Theme.display-font; font-size: 24px; font-weight: 600; color: Theme.label; }
+            Text { text: root.detail; font-size: 11px; color: Theme.label2; overflow: elide; }
+        }
+        Bars {
+            horizontal-stretch: 1;
+            values: root.history;
+            bar-color: root.accent;
+        }
+    }
+}
+
+export component HardwarePanel inherits Rectangle {
+    GridLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 10px;
+        padding-bottom: 16px;
+        spacing: 10px;
+
+        Row {
+            Meter {
+                glyph: "\u{E9D9}";
+                title: "CPU";
+                accent: Theme.mint;
+                value: Hardware.cpu;
+                detail: Hardware.cpu-detail;
+                history: Hardware.cpu-history;
+            }
+            Meter {
+                glyph: "\u{E7F4}";
+                title: "GPU";
+                accent: Theme.purple;
+                value: Hardware.gpu;
+                detail: Hardware.gpu-detail;
+                history: Hardware.has-gpu ? Hardware.gpu-history : [];
+            }
+        }
+        Row {
+            Meter {
+                glyph: "\u{E950}";
+                title: "Memory";
+                accent: Theme.yellow;
+                value: Hardware.memory;
+                detail: Hardware.memory-detail;
+                history: Hardware.memory-history;
+            }
+            // Network: download grows up from the middle line, upload hangs below it.
+            Rectangle {
+                border-radius: 18px;
+                background: Theme.card;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        width: 112px;
+                        spacing: 2px;
+                        Header { glyph: "\u{E968}"; title: "Network"; accent: Theme.cyan; }
+                        Rectangle { vertical-stretch: 1; }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Icon { text: "\u{E74B}"; font-size: 10px; color: Theme.cyan; width: 12px; }
+                            Text { text: Hardware.down; font-size: 14px; font-weight: 600; color: Theme.label; }
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            Icon { text: "\u{E74A}"; font-size: 10px; color: Theme.pink; width: 12px; }
+                            Text { text: Hardware.up; font-size: 14px; font-weight: 600; color: Theme.label; }
+                        }
+                        Text { text: Hardware.ping; font-size: 11px; color: Theme.label2; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 0px;
+                        Bars { vertical-stretch: 1; values: Hardware.down-history; bar-color: Theme.cyan; }
+                        Rectangle { height: 1px; background: Theme.separator; }
+                        Bars { vertical-stretch: 1; values: Hardware.up-history; bar-color: Theme.pink; hanging: true; }
+                    }
+                }
+            }
+        }
+    }
+}

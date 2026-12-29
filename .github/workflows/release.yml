@@ -1,0 +1,75 @@
+# Push a tag like v1.0.0 (matching the version in Cargo.toml) to build the
+# installer and publish it, with its SHA-256, as a draft GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs the build (and so every crate's build script) without write access.
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-10
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Check tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version $version" }
+      # Pinned: the pages need 6.7 or later, and build.ps1 looks for "Inno Setup 6".
+      - name: Install Inno Setup
+        run: choco upgrade innosetup --version=6.7.1 --allow-downgrade --no-progress -y
+      - name: Build installer
+        shell: pwsh
+        run: .\installer\build.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer
+          path: |
+            dist/iNotch-Setup-*.exe
+            dist/iNotch-Setup-*.exe.sha256
+          if-no-files-found: error
+
+  # The only job that may write: it takes the files and runs nothing of ours.
+  publish:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: installer
+          path: dist
+      - name: Create draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $setup = "iNotch-Setup-$version.exe"
+          $hash = (Get-Content "dist\$setup.sha256").Split()[0]
+          if ((Get-FileHash "dist\$setup" -Algorithm SHA256).Hash -ne $hash) { throw 'The installer does not match its checksum' }
+          @"
+          Download ``$setup`` and run it. The installer is not code-signed, so Windows SmartScreen may warn:
+          choose **More info > Run anyway**.
+
+          SHA-256: ``$hash``
+
+          [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev)
+          "@ | Set-Content release-notes.md
+          gh release create $env:GITHUB_REF_NAME "dist\$setup" "dist\$setup.sha256" `
+            --draft --verify-tag --title "iNotch $version" --notes-file release-notes.md --generate-notes
